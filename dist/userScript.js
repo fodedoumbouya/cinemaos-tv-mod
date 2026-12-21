@@ -1,76 +1,174 @@
-/* CinemaOS TV remote navigation — TizenBrew userscript.
- * Arrows move a focus ring between clickable items, OK clicks,
- * Return goes back, media keys control the video. */
+/* CinemaOS TV — TizenBrew userscript (v1.1)
+ * 1. Ad blocker: runs at document start, drops ad scripts/iframes/requests,
+ *    blocks pop-ups and pop-under redirects, hides ad boxes.
+ * 2. Speed: removes GPU-heavy effects (backdrop blur) that are slow on TVs.
+ * 3. Remote navigation: arrows move a focus ring, OK clicks, Return goes back,
+ *    media keys control the video. */
 (function () {
   'use strict';
-  if (window.__cosNav) return;
-  window.__cosNav = true;
+  if (window.__cosTV) return;
+  window.__cosTV = true;
 
-  var K = {
-    LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
-    BACK: 10009, ESC: 27,
-    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412
+  /* ======================= 1. AD BLOCKER ======================= */
+  var AD_RE = new RegExp([
+    'doubleclick', 'googlesyndication', 'googletagservices', 'googletagmanager',
+    'google-analytics', 'adservice\\.google', 'pagead', 'adnxs', 'adsrvr',
+    'taboola', 'outbrain', 'mgid', 'revcontent', 'popads', 'popcash',
+    'propellerads', 'propu\\.sh', 'onclick(a|ads|perf)', 'adsterra', 'adsco\\.re',
+    'exoclick', 'exosrv', 'juicyads', 'hilltopads', 'trafficjunky', 'clickadu',
+    'monetag', 'a-ads\\.com', 'adcash', 'admaven', 'ad-maven', 'galaksion',
+    'richpush', 'pushame', 'push-?(notif|ad)', 'highperformanceformat',
+    'profitablecpm', 'effectivegatecpm', 'cpmrevenuegate', 'displayvertising',
+    'acscdn', 'dtscout', 'bebi\\.com', 'aclib', 'adblock-?detect', 'disable-?devtool',
+    'histats', 'yandex\\.ru/metrika', 'mc\\.yandex', 'hotjar', 'clarity\\.ms',
+    'amazon-adsystem', 'criteo', 'pubmatic', 'rubiconproject', 'openx\\.net',
+    'smartadserver', 'zedo', 'adform', 'yieldmo', 'adskeeper', 'vidoomy',
+    '/ads?/', '/adserver', '/prebid', 'prebid\\.js', '/pop(under|up)'
+  ].join('|'), 'i');
+
+  function isAd(url) {
+    if (!url) return false;
+    url = String(url);
+    if (url.indexOf('cinemaos') !== -1 && !/\/(ads?|pop)/i.test(url)) return false;
+    return AD_RE.test(url);
+  }
+
+  // Drop ad <script>/<iframe>/<img> before they are added to the page.
+  function blockedNode(n) {
+    if (!n || n.nodeType !== 1) return false;
+    var t = n.tagName;
+    if (t !== 'SCRIPT' && t !== 'IFRAME' && t !== 'IMG' && t !== 'LINK') return false;
+    return isAd(n.src || n.href || n.getAttribute('src') || n.getAttribute('href'));
+  }
+  ['appendChild', 'insertBefore', 'replaceChild'].forEach(function (fn) {
+    var orig = Node.prototype[fn];
+    Node.prototype[fn] = function (node) {
+      if (blockedNode(node)) return node;
+      return orig.apply(this, arguments);
+    };
+  });
+  ['append', 'prepend', 'after', 'before'].forEach(function (fn) {
+    var orig = Element.prototype[fn];
+    if (!orig) return;
+    Element.prototype[fn] = function () {
+      var args = Array.prototype.filter.call(arguments, function (n) { return !blockedNode(n); });
+      return orig.apply(this, args);
+    };
+  });
+
+  // Block ad network requests.
+  if (window.fetch) {
+    var oFetch = window.fetch;
+    window.fetch = function (input) {
+      var u = typeof input === 'string' ? input : (input && input.url);
+      if (isAd(u)) return Promise.resolve(new Response('', { status: 204 }));
+      return oFetch.apply(this, arguments);
+    };
+  }
+  var oOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u) {
+    if (isAd(u)) { this.__cosBlocked = true; arguments[1] = 'data:,'; }
+    return oOpen.apply(this, arguments);
   };
-  var SELECTOR = [
-    'a[href]', 'button', 'input:not([type=hidden])', 'select', 'textarea',
-    'video', '[role=button]', '[role=link]', '[role=tab]', '[role=menuitem]',
-    '[role=option]', '[role=switch]', '[role=checkbox]',
-    '[tabindex]:not([tabindex="-1"])', '[onclick]'
-  ].join(',');
+  if (navigator.sendBeacon) navigator.sendBeacon = function () { return true; };
 
-  // ---------- focus ring style ----------
-  var css = document.createElement('style');
-  css.textContent =
-    '.cos-focus{outline:4px solid #e50914 !important;outline-offset:3px !important;' +
-    'box-shadow:0 0 0 8px rgba(229,9,20,.35) !important;border-radius:8px;' +
-    'transform:scale(1.04);transition:transform .12s ease;position:relative;z-index:5}' +
+  // Block pop-ups and pop-unders.
+  window.open = function () { return null; };
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest && e.target.closest('a[href]');
+    if (!a) return;
+    var href = a.href || '';
+    var external = href.indexOf(location.host) === -1 && /^https?:/i.test(href);
+    if ((a.target === '_blank' && external) || isAd(href)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
+
+  // Hide ad boxes + remove slow GPU effects.
+  var AD_CSS =
+    'ins.adsbygoogle,[id^="div-gpt-ad"],[id*="google_ads"],[class*="adsbygoogle"],' +
+    '[id^="ad-"],[id^="ads-"],[class^="ad-"],[class*=" ad-"],[class*="-ad-"],' +
+    '[class*="banner-ad"],[class*="ad-banner"],[class*="ad-container"],[class*="adContainer"],' +
+    '[id*="popunder"],[class*="popunder"],[aria-label="Advertisement"],' +
+    'div[data-ad],div[data-ad-slot]' +
+    '{display:none!important;visibility:hidden!important;height:0!important}' +
+    '*,*::before,*::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}' +
+    '.cos-focus{outline:4px solid #e50914!important;outline-offset:3px!important;' +
+    'box-shadow:0 0 0 8px rgba(229,9,20,.4)!important;border-radius:8px}' +
     '#cos-toast{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);' +
     'background:rgba(0,0,0,.85);color:#fff;font:28px sans-serif;padding:14px 28px;' +
-    'border-radius:12px;z-index:2147483647;pointer-events:none;opacity:0;transition:opacity .2s}';
-  (document.head || document.documentElement).appendChild(css);
+    'border-radius:12px;z-index:2147483647;pointer-events:none;display:none}';
+  function addCSS() {
+    var s = document.createElement('style');
+    s.id = 'cos-style';
+    s.textContent = AD_CSS;
+    (document.head || document.documentElement).appendChild(s);
+  }
+  addCSS();
+
+  // Sweep any ad iframes/scripts that got in another way.
+  function sweep(root) {
+    var list = (root || document).querySelectorAll('iframe,script[src]');
+    for (var i = 0; i < list.length; i++) {
+      if (isAd(list[i].src)) list[i].remove();
+    }
+  }
+
+  /* ===================== 2. REMOTE NAVIGATION ===================== */
+  var K = {
+    LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27,
+    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412
+  };
+  var SELECTOR = 'a[href],button,input:not([type=hidden]),select,textarea,video,' +
+    '[role=button],[role=link],[role=tab],[role=menuitem],[role=option],' +
+    '[role=switch],[role=checkbox],[tabindex]:not([tabindex="-1"]),[onclick]';
+  var hasCheckVis = typeof Element.prototype.checkVisibility === 'function';
+  var current = null;
 
   var toastEl, toastTimer;
   function toast(msg) {
+    if (!document.body) return;
     if (!toastEl) {
       toastEl = document.createElement('div');
       toastEl.id = 'cos-toast';
       document.body.appendChild(toastEl);
     }
     toastEl.textContent = msg;
-    toastEl.style.opacity = '1';
+    toastEl.style.display = 'block';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toastEl.style.opacity = '0'; }, 1500);
+    toastTimer = setTimeout(function () { toastEl.style.display = 'none'; }, 1400);
   }
 
-  // ---------- helpers ----------
-  var current = null;
-
-  function visible(el) {
-    if (!el || !el.getBoundingClientRect) return false;
-    if (el.disabled || el.getAttribute('aria-hidden') === 'true') return false;
-    var r = el.getBoundingClientRect();
+  // Cheap visibility test: rect first, then one native check.
+  function shown(el, r) {
+    if (el.disabled) return false;
     if (r.width < 4 || r.height < 4) return false;
+    if (hasCheckVis) return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
     var s = getComputedStyle(el);
-    if (s.visibility === 'hidden' || s.display === 'none' || +s.opacity === 0) return false;
-    if (r.bottom < -2000 || r.top > innerHeight + 4000) return false;
-    // skip items covered by something else (e.g. behind a modal)
-    var cx = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
-    var cy = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
-    if (r.top >= 0 && r.bottom <= innerHeight) {
-      var top = document.elementFromPoint(cx, cy);
-      if (top && top !== el && !el.contains(top) && !top.contains(el)) return false;
-    }
-    return true;
+    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
   }
 
-  function candidates() {
+  // Not covered by something else (only used on the final pick).
+  function onTop(el, r) {
+    if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) return true;
+    var t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !t || t === el || el.contains(t) || t.contains(el);
+  }
+
+  // Collect items near the screen only (fast on long pages).
+  function items() {
     var all = document.querySelectorAll(SELECTOR), out = [];
+    var minY = -innerHeight * 1.5, maxY = innerHeight * 2.5;
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
-      // prefer the outermost clickable (avoid a link inside a button card twice)
-      var p = el.parentElement && el.parentElement.closest(SELECTOR);
-      if (p && p !== document.body && el.tagName !== 'INPUT' && el.tagName !== 'VIDEO') continue;
-      if (visible(el)) out.push(el);
+      if (el.tagName !== 'INPUT' && el.tagName !== 'VIDEO') {
+        var p = el.parentElement && el.parentElement.closest(SELECTOR);
+        if (p && p !== document.body) continue; // keep outer card only
+      }
+      var r = el.getBoundingClientRect();
+      if (r.bottom < minY || r.top > maxY) continue;
+      if (!shown(el, r)) continue;
+      out.push({ el: el, r: r });
     }
     return out;
   }
@@ -89,156 +187,152 @@
     el.classList.add('cos-focus');
     try { el.focus({ preventScroll: true }); } catch (e) {}
     var r = el.getBoundingClientRect();
-    if (r.top < 80 || r.bottom > innerHeight - 80 || r.left < 0 || r.right > innerWidth) {
-      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    if (r.top < 90 || r.bottom > innerHeight - 90 || r.left < 0 || r.right > innerWidth) {
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'auto' });
     }
+  }
+
+  function valid(el) {
+    if (!el || !el.isConnected) return false;
+    var r = el.getBoundingClientRect();
+    return r.width > 3 && r.height > 3;
   }
 
   function firstItem() {
-    var list = candidates();
-    list.sort(function (a, b) {
-      var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-      var va = ra.top >= 0 ? 0 : 1, vb = rb.top >= 0 ? 0 : 1;
-      return va - vb || (ra.top - rb.top) || (ra.left - rb.left);
-    });
-    return list[0] || null;
-  }
-
-  // ---------- spatial move ----------
-  function move(dir) {
-    if (!current || !document.contains(current) || !visible(current)) {
-      setFocus(firstItem());
-      return;
-    }
-    var from = current.getBoundingClientRect();
-    var fx = from.left + from.width / 2, fy = from.top + from.height / 2;
-    var best = null, bestScore = Infinity, list = candidates();
+    var list = items(), best = null, bs = Infinity;
     for (var i = 0; i < list.length; i++) {
-      var el = list[i];
-      if (el === current || current.contains(el) || el.contains(current)) continue;
-      var r = el.getBoundingClientRect();
-      var x = r.left + r.width / 2, y = r.top + r.height / 2;
-      var main, cross, overlap;
-      if (dir === K.RIGHT) { if (r.left < from.right - 4) continue; main = r.left - from.right; cross = Math.abs(y - fy); overlap = r.top < from.bottom && r.bottom > from.top; }
-      if (dir === K.LEFT)  { if (r.right > from.left + 4) continue; main = from.left - r.right; cross = Math.abs(y - fy); overlap = r.top < from.bottom && r.bottom > from.top; }
-      if (dir === K.DOWN)  { if (r.top < from.bottom - 4) continue; main = r.top - from.bottom; cross = Math.abs(x - fx); overlap = r.left < from.right && r.right > from.left; }
-      if (dir === K.UP)    { if (r.bottom > from.top + 4) continue; main = from.top - r.bottom; cross = Math.abs(x - fx); overlap = r.left < from.right && r.right > from.left; }
-      var score = Math.max(main, 0) + cross * (overlap ? 0.5 : 3);
-      if (score < bestScore) { bestScore = score; best = el; }
+      var r = list[i].r;
+      if (r.top < 0 || r.top > innerHeight) continue;
+      var s = r.top * 2 + r.left;
+      if (s < bs && onTop(list[i].el, r)) { bs = s; best = list[i].el; }
     }
-    if (best) {
-      setFocus(best);
-    } else {
-      // nothing in that direction: scroll the page or the row
-      var step = (dir === K.UP || dir === K.LEFT) ? -1 : 1;
-      if (dir === K.UP || dir === K.DOWN) scrollBy({ top: step * innerHeight * 0.5, behavior: 'smooth' });
-      else {
-        var row = scrollParent(current, 'x');
-        if (row) row.scrollBy({ left: step * row.clientWidth * 0.6, behavior: 'smooth' });
-      }
+    return best || (list[0] && list[0].el) || null;
+  }
+
+  function move(dir) {
+    if (!valid(current)) { setFocus(firstItem()); return; }
+    var f = current.getBoundingClientRect();
+    var fx = f.left + f.width / 2, fy = f.top + f.height / 2;
+    var list = items(), scored = [];
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i].el, r = list[i].r;
+      if (el === current || current.contains(el) || el.contains(current)) continue;
+      var main, cross, ov;
+      if (dir === K.RIGHT) { if (r.left < f.right - 4) continue; main = r.left - f.right; cross = Math.abs(r.top + r.height / 2 - fy); ov = r.top < f.bottom && r.bottom > f.top; }
+      else if (dir === K.LEFT) { if (r.right > f.left + 4) continue; main = f.left - r.right; cross = Math.abs(r.top + r.height / 2 - fy); ov = r.top < f.bottom && r.bottom > f.top; }
+      else if (dir === K.DOWN) { if (r.top < f.bottom - 4) continue; main = r.top - f.bottom; cross = Math.abs(r.left + r.width / 2 - fx); ov = r.left < f.right && r.right > f.left; }
+      else { if (r.bottom > f.top + 4) continue; main = f.top - r.bottom; cross = Math.abs(r.left + r.width / 2 - fx); ov = r.left < f.right && r.right > f.left; }
+      scored.push({ el: el, r: r, s: Math.max(main, 0) + cross * (ov ? 0.5 : 3) });
+    }
+    scored.sort(function (a, b) { return a.s - b.s; });
+    for (var j = 0; j < scored.length && j < 6; j++) {
+      if (onTop(scored[j].el, scored[j].r)) { setFocus(scored[j].el); return; }
+    }
+    // Nothing that way: scroll the page or the row.
+    var step = (dir === K.UP || dir === K.LEFT) ? -1 : 1;
+    if (dir === K.UP || dir === K.DOWN) window.scrollBy(0, step * innerHeight * 0.5);
+    else {
+      var row = scrollParentX(current);
+      if (row) row.scrollLeft += step * row.clientWidth * 0.6;
     }
   }
 
-  function scrollParent(el, axis) {
+  function scrollParentX(el) {
     for (var p = el && el.parentElement; p && p !== document.body; p = p.parentElement) {
-      var s = getComputedStyle(p);
-      var o = axis === 'x' ? s.overflowX : s.overflowY;
-      if (/(auto|scroll)/.test(o) &&
-          (axis === 'x' ? p.scrollWidth > p.clientWidth : p.scrollHeight > p.clientHeight)) return p;
+      if (p.scrollWidth > p.clientWidth + 8 && /(auto|scroll)/.test(getComputedStyle(p).overflowX)) return p;
     }
     return null;
   }
 
-  // ---------- video ----------
+  /* ---------- video ---------- */
   function video() {
-    var vs = document.querySelectorAll('video'), best = null;
+    var vs = document.getElementsByTagName('video'), best = null;
     for (var i = 0; i < vs.length; i++) {
-      var r = vs[i].getBoundingClientRect();
-      if (r.width * r.height > 0 && (!best || !vs[i].paused)) best = vs[i];
+      if (vs[i].offsetWidth && (!best || !vs[i].paused)) best = vs[i];
     }
     return best;
   }
   function playerActive() {
     var v = video();
     if (!v) return null;
-    var r = v.getBoundingClientRect();
-    return (document.fullscreenElement || r.width >= innerWidth * 0.8) ? v : null;
+    return (document.fullscreenElement || v.offsetWidth >= innerWidth * 0.8) ? v : null;
   }
   function seek(v, sec) {
     v.currentTime = Math.max(0, Math.min(v.duration || 1e9, v.currentTime + sec));
     toast((sec > 0 ? '+' : '') + sec + 's');
   }
+  function toggle(v) { if (v.paused) v.play(); else v.pause(); }
 
-  // ---------- back / exit ----------
+  /* ---------- back / exit ---------- */
   var lastBack = 0;
   function back() {
     if (document.fullscreenElement) { document.exitFullscreen(); return; }
-    var esc = new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true });
-    document.dispatchEvent(esc); // lets the site close modals
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
     var atHome = location.pathname === '/' || location.pathname === '';
     if (!atHome && history.length > 1) { history.back(); return; }
     var now = Date.now();
     if (now - lastBack < 2000) {
       try { tizen.application.getCurrentApplication().exit(); } catch (e) { window.close(); }
-    } else {
-      lastBack = now;
-      toast('Press Return again to exit');
-    }
+    } else { lastBack = now; toast('Press Return again to exit'); }
   }
 
-  // ---------- keys ----------
+  /* ---------- keys ---------- */
+  function stop(e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
+
   window.addEventListener('keydown', function (e) {
-    var k = e.keyCode, typing = isText(document.activeElement);
-
-    if (typing) {
-      if (k === K.BACK || k === K.ESC) { document.activeElement.blur(); stop(e); return; }
-      if (k === K.UP || k === K.DOWN) { document.activeElement.blur(); move(k); stop(e); return; }
-      return; // let the TV keyboard / arrows work inside the field
+    var k = e.keyCode;
+    if (isText(document.activeElement)) {
+      if (k === K.BACK || k === K.ESC) { document.activeElement.blur(); stop(e); }
+      else if (k === K.UP || k === K.DOWN) { document.activeElement.blur(); move(k); stop(e); }
+      return;
     }
-
     var v = playerActive();
     if (v) {
-      if (k === K.LEFT)  { seek(v, -10); stop(e); return; }
+      if (k === K.LEFT) { seek(v, -10); stop(e); return; }
       if (k === K.RIGHT) { seek(v, 10); stop(e); return; }
-      if (k === K.ENTER) { v.paused ? v.play() : v.pause(); stop(e); return; }
+      if (k === K.ENTER) { toggle(v); stop(e); return; }
     }
-
-    var mv = video();
+    var mv;
     switch (k) {
       case K.LEFT: case K.RIGHT: case K.UP: case K.DOWN:
         move(k); stop(e); return;
       case K.ENTER:
-        if (current && document.contains(current)) {
-          if (current.tagName === 'VIDEO') { current.paused ? current.play() : current.pause(); }
-          else if (isText(current)) { current.focus(); current.click(); }
-          else current.click();
+        if (valid(current)) {
+          if (current.tagName === 'VIDEO') toggle(current);
+          else { if (isText(current)) current.focus(); current.click(); }
         } else setFocus(firstItem());
         stop(e); return;
-      case K.BACK:
-        back(); stop(e); return;
-      case K.PLAYPAUSE: if (mv) mv.paused ? mv.play() : mv.pause(); stop(e); return;
-      case K.PLAY: if (mv) mv.play(); stop(e); return;
-      case K.PAUSE: case K.STOP: if (mv) mv.pause(); stop(e); return;
-      case K.FF: if (mv) seek(mv, 30); stop(e); return;
-      case K.RW: if (mv) seek(mv, -30); stop(e); return;
+      case K.BACK: back(); stop(e); return;
+      case K.PLAYPAUSE: if ((mv = video())) toggle(mv); stop(e); return;
+      case K.PLAY: if ((mv = video())) mv.play(); stop(e); return;
+      case K.PAUSE: case K.STOP: if ((mv = video())) mv.pause(); stop(e); return;
+      case K.FF: if ((mv = video())) seek(mv, 30); stop(e); return;
+      case K.RW: if ((mv = video())) seek(mv, -30); stop(e); return;
     }
   }, true);
 
-  function stop(e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
-
-  // ---------- keep focus valid as the SPA changes ----------
-  var lastUrl = location.href, pending = false;
-  new MutationObserver(function () {
-    if (pending) return;
-    pending = true;
-    setTimeout(function () {
-      pending = false;
-      if (location.href !== lastUrl) { lastUrl = location.href; setFocus(firstItem()); return; }
-      if (!current || !document.contains(current) || !visible(current)) setFocus(firstItem());
-    }, 400);
-  }).observe(document.documentElement, { childList: true, subtree: true });
-
-  function start() { setFocus(firstItem()); toast('Remote navigation on'); }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { setTimeout(start, 800); });
-  else setTimeout(start, 800);
+  /* ---------- start + keep focus valid in the SPA ---------- */
+  function start() {
+    if (!document.getElementById('cos-style')) addCSS();
+    sweep();
+    var lastUrl = location.href, timer = 0;
+    new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var a = muts[i].addedNodes;
+        for (var j = 0; j < a.length; j++) {
+          var n = a[j];
+          if (n.nodeType === 1 && (n.tagName === 'IFRAME' || n.tagName === 'SCRIPT') && isAd(n.src)) n.remove();
+        }
+      }
+      if (timer) return;
+      timer = setTimeout(function () {
+        timer = 0;
+        if (location.href !== lastUrl) { lastUrl = location.href; setFocus(firstItem()); }
+        else if (!valid(current)) setFocus(firstItem());
+      }, 350);
+    }).observe(document.body, { childList: true, subtree: true });
+    setTimeout(function () { setFocus(firstItem()); toast('Remote navigation on'); }, 600);
+  }
+  if (document.body && document.readyState !== 'loading') start();
+  else document.addEventListener('DOMContentLoaded', start);
 })();
