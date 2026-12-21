@@ -73,7 +73,10 @@
   if (navigator.sendBeacon) navigator.sendBeacon = function () { return true; };
 
   // Block pop-ups and pop-unders.
-  window.open = function () { return null; };
+  var fakeWin = { closed: true, focus: function () {}, close: function () {}, blur: function () {},
+    postMessage: function () {}, location: { href: '', replace: function () {}, assign: function () {} },
+    document: { write: function () {}, close: function () {} } };
+  window.open = function () { return fakeWin; };
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest && e.target.closest('a[href]');
     if (!a) return;
@@ -114,10 +117,82 @@
     }
   }
 
+  /* ---------- scam / overlay ad remover ---------- */
+  // Fake "Confirm you're not a robot – scan the QR code" and similar lures.
+  var SCAM_PHRASES = ["scan the qr", "qr-code with", "qr code with", "you're not a robot",
+    "you are not a robot", "not a robot", "click allow", "press allow", "tap allow"];
+  var LOWER = "translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
+  var SCAM_XPATH = '//body//text()[' + SCAM_PHRASES.map(function (p) {
+    return 'contains(' + LOWER + ', "' + p + '")';
+  }).join(' or ') + ']';
+  var SAFE_SRC = /cinemaos|tmdb\.org|themoviedb|^data:|^blob:|^about:|^\/|^javascript:/i;
+
+  // Highest ancestor (or self) that floats over the page.
+  function floatingRoot(el) {
+    var found = null;
+    for (var p = el; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      var s = getComputedStyle(p);
+      if (s.position === 'fixed' || (s.position === 'absolute' && (+s.zIndex || 0) >= 100)) found = p;
+    }
+    return found;
+  }
+  function isAppRoot(el) {
+    return el === document.body || el.id === 'root' || el.id === '__next' ||
+      !!el.querySelector('#root,#__next,main,nav');
+  }
+  function kill(el, why) {
+    if (!el || isAppRoot(el)) return false;
+    el.remove();
+    if (current && !current.isConnected) current = null;
+    try { console.log('[cosTV] removed overlay:', why); } catch (e) {}
+    return true;
+  }
+
+  function killOverlays() {
+    if (!document.body) return;
+    // 1) by text
+    try {
+      var res = document.evaluate(SCAM_XPATH, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      for (var i = 0; i < res.snapshotLength; i++) {
+        var t = res.snapshotItem(i).parentElement;
+        if (!t || !t.isConnected) continue;
+        var root = floatingRoot(t);
+        if (!root) { // no floating parent: take a few levels up, but not the app
+          root = t;
+          for (var n = 0; n < 4 && root.parentElement && !isAppRoot(root.parentElement); n++) root = root.parentElement;
+        }
+        kill(root, 'scam text');
+      }
+    } catch (e) {}
+    // 2) external images that float over the page (banner ads)
+    var imgs = document.getElementsByTagName('img');
+    for (var j = imgs.length - 1; j >= 0; j--) {
+      var m = imgs[j], src = m.getAttribute('src') || '';
+      if (!src || SAFE_SRC.test(src)) continue;
+      var fr = floatingRoot(m);
+      if (fr && !isAppRoot(fr) && !fr.querySelector('iframe,video') &&
+          !fr.matches('header,nav,[role=navigation]') &&
+          fr.querySelectorAll('a[href]').length <= 4) kill(fr, 'floating img ' + src.slice(0, 80));
+    }
+    // 3) iframes only when the host is a known ad network (players are never touched)
+    var ifr = document.getElementsByTagName('iframe');
+    for (var q = ifr.length - 1; q >= 0; q--) {
+      if (isAd(ifr[q].getAttribute('src'))) kill(floatingRoot(ifr[q]) || ifr[q], 'ad iframe');
+    }
+  }
+
+  // Red key: remove whatever floats at the screen centre (manual fallback).
+  function killAtCenter() {
+    var el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    var fr = el && floatingRoot(el);
+    if (fr && kill(fr, 'red key')) toast('Overlay removed');
+    else toast('Nothing to remove');
+  }
+
   /* ===================== 2. REMOTE NAVIGATION ===================== */
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27,
-    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412
+    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412, RED: 403
   };
   var SELECTOR = 'a[href],button,input:not([type=hidden]),select,textarea,video,' +
     '[role=button],[role=link],[role=tab],[role=menuitem],[role=option],' +
@@ -303,6 +378,7 @@
         } else setFocus(firstItem());
         stop(e); return;
       case K.BACK: back(); stop(e); return;
+      case K.RED: killAtCenter(); stop(e); return;
       case K.PLAYPAUSE: if ((mv = video())) toggle(mv); stop(e); return;
       case K.PLAY: if ((mv = video())) mv.play(); stop(e); return;
       case K.PAUSE: case K.STOP: if ((mv = video())) mv.pause(); stop(e); return;
@@ -327,10 +403,13 @@
       if (timer) return;
       timer = setTimeout(function () {
         timer = 0;
+        killOverlays();
         if (location.href !== lastUrl) { lastUrl = location.href; setFocus(firstItem()); }
         else if (!valid(current)) setFocus(firstItem());
       }, 350);
     }).observe(document.body, { childList: true, subtree: true });
+    killOverlays();
+    setInterval(killOverlays, 2000); // catches ads that only change styles/attributes
     setTimeout(function () { setFocus(firstItem()); toast('Remote navigation on'); }, 600);
   }
   if (document.body && document.readyState !== 'loading') start();

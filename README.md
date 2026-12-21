@@ -21,3 +21,4 @@ In TizenBrew: **Add module** → `gh/fodedoumbouya/cinemaos-tv-mod` → open **C
 | Left / Right (full-screen video) | Seek -10 s / +10 s |
 | Return | Close / go back; press twice on home to exit |
 | Play, Pause, FF, RW | Control the video |
+| Red | Remove the overlay in the middle of the screen |
