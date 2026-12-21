@@ -23,3 +23,9 @@ In TizenBrew: **Add module** → `gh/fodedoumbouya/cinemaos-tv-mod` → open **C
 | Play, Pause, FF, RW | Control the video |
 | Red | Remove the overlay in the middle of the screen |
 | Green | Turn the ad blocker off / on (reloads the page) |
+
+## Updates
+
+The script updates itself: on each start it checks GitHub, saves a newer
+version on the TV and reloads the page (never while a video plays).
+Release a new version with `scripts/release.sh <version> "<message>"`.

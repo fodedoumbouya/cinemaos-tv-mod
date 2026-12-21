@@ -1,4 +1,29 @@
-/* CinemaOS TV — TizenBrew userscript (v1.1)
+/* CinemaOS TV — TizenBrew userscript
+ * Self-update: on every start the script checks GitHub for a newer version.
+ * If one exists it is saved on the TV and the page reloads to use it. */
+var COS_VERSION = '1.4.0';
+(function () {
+  'use strict';
+  function newer(a, b) {
+    a = String(a).split('.'); b = String(b).split('.');
+    for (var i = 0; i < 3; i++) { var d = (+a[i] || 0) - (+b[i] || 0); if (d) return d > 0; }
+    return false;
+  }
+  window.__cosNewer = newer;
+  if (window.__cosTV || window.__cosLoader) return;
+  window.__cosLoader = true;
+  try {
+    var c = JSON.parse(localStorage.getItem('cosCore') || 'null');
+    if (c && c.code && newer(c.v, COS_VERSION) && localStorage.getItem('cosEvalBlocked') !== c.v) {
+      window.__cosLoader = false;
+      try { (0, eval)(c.code); }
+      catch (e) { localStorage.setItem('cosEvalBlocked', c.v); window.__cosTV = false; }
+      window.__cosLoader = true;
+    }
+  } catch (e) {}
+})();
+
+/* Core (v1.x)
  * 1. Ad blocker: runs at document start, drops ad scripts/iframes/requests,
  *    blocks pop-ups and pop-under redirects, hides ad boxes.
  * 2. Speed: removes GPU-heavy effects (backdrop blur) that are slow on TVs.
@@ -424,4 +449,46 @@
   }
   if (document.body && document.readyState !== 'loading') start();
   else document.addEventListener('DOMContentLoaded', start);
+})();
+
+
+/* ---------- self-update (runs once per page) ---------- */
+(function () {
+  'use strict';
+  if (window.__cosUpd) return;
+  window.__cosUpd = true;
+  var RAW = 'https://raw.githubusercontent.com/fodedoumbouya/cinemaos-tv-mod/master/';
+  var newer = window.__cosNewer;
+  function running() {
+    try { var c = JSON.parse(localStorage.getItem('cosCore') || 'null');
+      if (c && newer(c.v, COS_VERSION) && localStorage.getItem('cosEvalBlocked') !== c.v) return c.v; } catch (e) {}
+    return COS_VERSION;
+  }
+  function busy() { // never reload while a video plays
+    var v = document.getElementsByTagName('video');
+    for (var i = 0; i < v.length; i++) if (!v[i].paused) return true;
+    return /\/(watch|play|player)/i.test(location.pathname);
+  }
+  function check() {
+    fetch(RAW + 'package.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (pkg) {
+        var cur = running();
+        if (!newer(pkg.version, cur)) return;
+        return fetch(RAW + 'dist/userScript.js?t=' + Date.now(), { cache: 'no-store' })
+          .then(function (r) { return r.text(); })
+          .then(function (code) {
+            if (code.indexOf("COS_VERSION = '" + pkg.version + "'") === -1) return; // half-published
+            localStorage.setItem('cosCore', JSON.stringify({ v: pkg.version, code: code }));
+            if (localStorage.getItem('cosReloadedFor') === pkg.version) return;
+            localStorage.setItem('cosReloadedFor', pkg.version);
+            (function wait() {
+              if (busy()) return setTimeout(wait, 30000);
+              location.reload();
+            })();
+          });
+      })
+      .catch(function () {});
+  }
+  setTimeout(check, 5000);
 })();
