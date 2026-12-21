@@ -1,7 +1,7 @@
 /* CinemaOS TV — TizenBrew userscript
  * Self-update: on every start the script checks GitHub for a newer version.
  * If one exists it is saved on the TV and the page reloads to use it. */
-var COS_VERSION = '1.5.2';
+var COS_VERSION = '1.6.0';
 // main = cinemaos page, frame = any iframe inside it, none = TizenBrew menu etc.
 var COS_ROLE = (function () {
   var top = true;
@@ -186,7 +186,7 @@ var COS_ROLE = (function () {
   /* ---------- scam / overlay ad remover ---------- */
   // Fake "Confirm you're not a robot – scan the QR code" and similar lures.
   var SCAM_PHRASES = ["scan the qr", "qr-code with", "qr code with", "you're not a robot",
-    "you are not a robot", "not a robot", "click allow", "press allow", "tap allow"];
+    "you are not a robot", "not a robot", "click allow", "press allow", "tap allow", "i am 18"];
   var LOWER = "translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')";
   var SCAM_XPATH = '//body//text()[' + SCAM_PHRASES.map(function (p) {
     return 'contains(' + LOWER + ', "' + p + '")';
@@ -214,7 +214,37 @@ var COS_ROLE = (function () {
     return true;
   }
 
+  // Ad layers that are added straight under <html> (outside <body>), e.g.
+  // <div data-shb="1" style="position:fixed;z-index:2147483647"> with a srcdoc iframe
+  // ("Confirm you're not a robot", "I am 18 / Exit", "Skip Ad").
+  var AD_SRCDOC = /\$G\$|\[\[OUT_URL\]\]|id="jsEditor"|data-onopen=/;
+  function killStrays() {
+    if (AD_OFF || !document.documentElement) return;
+    var kids = document.documentElement.children;
+    for (var i = kids.length - 1; i >= 0; i--) {
+      var t = kids[i].tagName;
+      if (t !== 'HEAD' && t !== 'BODY') { kids[i].remove(); try { console.log('[cosTV] removed <html> stray', t); } catch (e) {} }
+    }
+    var marked = document.querySelectorAll('[data-shb]');
+    for (var j = 0; j < marked.length; j++) marked[j].remove();
+    var f = document.querySelectorAll('iframe[srcdoc]');
+    for (var k = 0; k < f.length; k++) {
+      if (!AD_SRCDOC.test(f[k].getAttribute('srcdoc') || '')) continue;
+      var top = f[k];
+      while (top.parentElement && top.parentElement !== document.body && top.parentElement !== document.documentElement) top = top.parentElement;
+      kill(isAppRoot(top) ? f[k] : top, 'srcdoc ad');
+    }
+  }
+  function watchStrays() {
+    if (AD_OFF) return;
+    if (!document.documentElement) { setTimeout(watchStrays, 10); return; }
+    killStrays();
+    new MutationObserver(killStrays).observe(document.documentElement, { childList: true });
+  }
+  watchStrays();
+
   function killOverlays() {
+    killStrays();
     if (!document.body || AD_OFF) return;
     // 1) by text
     try {
@@ -585,7 +615,7 @@ var COS_ROLE = (function () {
   if (COS_ROLE !== 'frame' || window.__cosFrame) return;
   window.__cosFrame = true;
   try { if (localStorage.getItem('cosAdOff') === '1') return; } catch (e) {}
-  var RE = /scan the qr|qr[- ]?code with|not a robot|click allow|press allow|tap allow/i;
+  var RE = /scan the qr|qr[- ]?code with|not a robot|click allow|press allow|tap allow|i am 18|skip ad/i;
   var n = 0;
   var t = setInterval(function () {
     if (++n > 60) clearInterval(t);
