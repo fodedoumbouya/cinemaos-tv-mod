@@ -1,7 +1,7 @@
 /* CinemaOS TV — TizenBrew userscript
  * Self-update: on every start the script checks GitHub for a newer version.
  * If one exists it is saved on the TV and the page reloads to use it. */
-var COS_VERSION = '1.5.1';
+var COS_VERSION = '1.5.2';
 // main = cinemaos page, frame = any iframe inside it, none = TizenBrew menu etc.
 var COS_ROLE = (function () {
   var top = true;
@@ -76,43 +76,68 @@ var COS_ROLE = (function () {
     if (t !== 'SCRIPT' && t !== 'IFRAME' && t !== 'IMG' && t !== 'LINK') return false;
     return isAd(n.src || n.href || n.getAttribute('src') || n.getAttribute('href'));
   }
+  // Replace a built-in function but keep it looking native
+  // (Cloudflare's bot check rejects pages with visibly changed built-ins).
+  var srcOf = new WeakMap(), oToString = Function.prototype.toString;
+  function mask(fake, orig) {
+    srcOf.set(fake, orig);
+    try { Object.defineProperty(fake, 'name', { value: orig.name, configurable: true }); } catch (e) {}
+    try { Object.defineProperty(fake, 'length', { value: orig.length, configurable: true }); } catch (e) {}
+    return fake;
+  }
+  var tsFake = function toString() { return oToString.call(srcOf.get(this) || this); };
+  mask(tsFake, oToString);
+  Object.defineProperty(Function.prototype, 'toString', { value: tsFake, writable: true, configurable: true, enumerable: false });
+  function patch(obj, name, make) {
+    if (!obj) return;
+    var d = Object.getOwnPropertyDescriptor(obj, name);
+    if (!d || typeof d.value !== 'function') return;
+    var fake = mask(make(d.value), d.value);
+    Object.defineProperty(obj, name, { value: fake, writable: d.writable, enumerable: d.enumerable, configurable: d.configurable });
+  }
+
   ['appendChild', 'insertBefore', 'replaceChild'].forEach(function (fn) {
-    var orig = Node.prototype[fn];
-    Node.prototype[fn] = function (node) {
-      if (blockedNode(node)) return node;
-      return orig.apply(this, arguments);
-    };
+    patch(Node.prototype, fn, function (orig) {
+      return function (node) {
+        if (blockedNode(node)) return node;
+        return orig.apply(this, arguments);
+      };
+    });
   });
   ['append', 'prepend', 'after', 'before'].forEach(function (fn) {
-    var orig = Element.prototype[fn];
-    if (!orig) return;
-    Element.prototype[fn] = function () {
-      var args = Array.prototype.filter.call(arguments, function (n) { return !blockedNode(n); });
-      return orig.apply(this, args);
-    };
+    patch(Element.prototype, fn, function (orig) {
+      return function () {
+        var args = Array.prototype.filter.call(arguments, function (n) { return !blockedNode(n); });
+        return orig.apply(this, args);
+      };
+    });
   });
 
   // Block ad network requests.
-  if (window.fetch) {
-    var oFetch = window.fetch;
-    window.fetch = function (input) {
+  patch(window, 'fetch', function (orig) {
+    return function (input) {
       var u = typeof input === 'string' ? input : (input && input.url);
       if (isAd(u)) return Promise.resolve(new Response('', { status: 204 }));
-      return oFetch.apply(this, arguments);
+      return orig.apply(this, arguments);
     };
-  }
-  var oOpen = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (m, u) {
-    if (isAd(u)) { this.__cosBlocked = true; arguments[1] = 'data:,'; }
-    return oOpen.apply(this, arguments);
-  };
-  if (navigator.sendBeacon) navigator.sendBeacon = function () { return true; };
+  });
+  patch(XMLHttpRequest.prototype, 'open', function (orig) {
+    return function (m, u) {
+      if (isAd(u)) arguments[1] = 'data:,';
+      return orig.apply(this, arguments);
+    };
+  });
+  patch(Navigator.prototype, 'sendBeacon', function (orig) {
+    return function (u) { return isAd(u) ? true : orig.apply(this, arguments); };
+  });
 
   // Block pop-ups and pop-unders.
   var fakeWin = { closed: true, focus: function () {}, close: function () {}, blur: function () {},
     postMessage: function () {}, location: { href: '', replace: function () {}, assign: function () {} },
     document: { write: function () {}, close: function () {} } };
-  window.open = function () { return fakeWin; };
+  patch(window, 'open', function (orig) {
+    return function (u) { return (u && !/cinemaos/i.test(String(u))) ? fakeWin : orig.apply(this, arguments); };
+  });
   document.addEventListener('click', function (e) {
     var a = e.target && e.target.closest && e.target.closest('a[href]');
     if (!a) return;
