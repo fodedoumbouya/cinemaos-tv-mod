@@ -1,7 +1,14 @@
 /* CinemaOS TV — TizenBrew userscript
  * Self-update: on every start the script checks GitHub for a newer version.
  * If one exists it is saved on the TV and the page reloads to use it. */
-var COS_VERSION = '1.4.1';
+var COS_VERSION = '1.5.0';
+// main = cinemaos page, frame = any iframe inside it, none = TizenBrew menu etc.
+var COS_ROLE = (function () {
+  var top = true;
+  try { top = window.top === window; } catch (e) { top = false; }
+  if (!top) return 'frame';
+  return /(^|\.)cinemaos\./i.test(location.hostname) ? 'main' : 'none';
+})();
 (function () {
   'use strict';
   function newer(a, b) {
@@ -10,7 +17,7 @@ var COS_VERSION = '1.4.1';
     return false;
   }
   window.__cosNewer = newer;
-  if (window.__cosTV || window.__cosLoader) return;
+  if (COS_ROLE !== 'main' || window.__cosTV || window.__cosLoader) return;
   window.__cosLoader = true;
   try {
     var c = JSON.parse(localStorage.getItem('cosCore') || 'null');
@@ -31,7 +38,7 @@ var COS_VERSION = '1.4.1';
  *    media keys control the video. */
 (function () {
   'use strict';
-  if (window.__cosTV) return;
+  if (COS_ROLE !== 'main' || window.__cosTV) return;
   window.__cosTV = true;
 
   /* ======================= 1. AD BLOCKER ======================= */
@@ -213,6 +220,55 @@ var COS_VERSION = '1.4.1';
   }
 
   // Red key: remove whatever floats at the screen centre (manual fallback).
+  window.addEventListener('message', function (e) {
+    if (AD_OFF || !e.data || e.data.cosKill !== true) return;
+    var f = document.getElementsByTagName('iframe');
+    for (var i = 0; i < f.length; i++) {
+      if (f[i].contentWindow === e.source) {
+        var root = floatingRoot(f[i]);
+        if (!root || isAppRoot(root) || root.querySelector('video')) root = f[i];
+        kill(root, 'scam frame ' + (f[i].src || '').slice(0, 80));
+        return;
+      }
+    }
+  });
+
+  // Yellow key: show what is on screen (photo it and send it to fix ad rules).
+  function describe(el) {
+    if (!el || el.nodeType !== 1) return '';
+    var cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    var d = el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+      (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : '');
+    d += ' [' + cs.position + ' z' + cs.zIndex + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) + ']';
+    if (el.shadowRoot) d += ' SHADOW';
+    var src = el.getAttribute('src') || el.getAttribute('href');
+    if (src) d += ' ' + src.slice(0, 90);
+    return d;
+  }
+  function inspect() {
+    var box = document.getElementById('cos-inspect');
+    if (box) { box.remove(); return; }
+    var lines = ['v' + COS_VERSION + '  ' + location.href.slice(0, 80), '--- at centre:'];
+    var stack = document.elementsFromPoint(innerWidth / 2, innerHeight / 2).slice(0, 6);
+    stack.forEach(function (el) {
+      lines.push(describe(el));
+      var fr = floatingRoot(el);
+      if (fr && fr !== el) lines.push('   floating root: ' + describe(fr));
+    });
+    lines.push('--- iframes:');
+    var f = document.getElementsByTagName('iframe');
+    for (var i = 0; i < f.length && i < 8; i++) lines.push(describe(f[i]));
+    lines.push('--- body children:');
+    var kids = document.body.children;
+    for (var j = 0; j < kids.length && j < 10; j++) lines.push(describe(kids[j]));
+    box = document.createElement('pre');
+    box.id = 'cos-inspect';
+    box.style.cssText = 'position:fixed;left:20px;top:20px;right:20px;z-index:2147483647;margin:0;' +
+      'background:rgba(0,0,0,.92);color:#0f0;font:18px/1.35 monospace;padding:16px;white-space:pre-wrap;pointer-events:none';
+    box.textContent = lines.join('\n') + '\n(Yellow = close)';
+    document.body.appendChild(box);
+  }
+
   function killAtCenter() {
     var el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     var fr = el && floatingRoot(el);
@@ -223,7 +279,7 @@ var COS_VERSION = '1.4.1';
   /* ===================== 2. REMOTE NAVIGATION ===================== */
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27,
-    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412, RED: 403, GREEN: 404
+    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412, RED: 403, GREEN: 404, YELLOW: 405
   };
   var SELECTOR = 'a[href],button,input:not([type=hidden]),select,textarea,video,' +
     '[role=button],[role=link],[role=tab],[role=menuitem],[role=option],' +
@@ -410,6 +466,7 @@ var COS_VERSION = '1.4.1';
         stop(e); return;
       case K.BACK: back(); stop(e); return;
       case K.RED: killAtCenter(); stop(e); return;
+      case K.YELLOW: inspect(); stop(e); return;
       case K.GREEN:
         try { if (AD_OFF) localStorage.removeItem('cosAdOff'); else localStorage.setItem('cosAdOff', '1'); } catch (x) {}
         toast(AD_OFF ? 'Ad blocker ON — reloading' : 'Ad blocker OFF — reloading');
@@ -455,7 +512,7 @@ var COS_VERSION = '1.4.1';
 /* ---------- self-update (runs once per page) ---------- */
 (function () {
   'use strict';
-  if (window.__cosUpd) return;
+  if (COS_ROLE !== 'main' || window.__cosUpd) return;
   window.__cosUpd = true;
   var RAW = 'https://raw.githubusercontent.com/fodedoumbouya/cinemaos-tv-mod/master/';
   var newer = window.__cosNewer;
@@ -491,4 +548,24 @@ var COS_VERSION = '1.4.1';
       .catch(function () {});
   }
   setTimeout(check, 5000);
+})();
+
+
+/* ---------- inside iframes: find scam ads and ask the page to remove them ---------- */
+(function () {
+  'use strict';
+  if (COS_ROLE !== 'frame' || window.__cosFrame) return;
+  window.__cosFrame = true;
+  try { if (localStorage.getItem('cosAdOff') === '1') return; } catch (e) {}
+  var RE = /scan the qr|qr[- ]?code with|not a robot|click allow|press allow|tap allow/i;
+  var n = 0;
+  var t = setInterval(function () {
+    if (++n > 60) clearInterval(t);
+    var b = document.body;
+    if (!b || !RE.test(b.innerText || '')) return;
+    clearInterval(t);
+    try { parent.postMessage({ cosKill: true }, '*'); } catch (e) {}
+    try { top.postMessage({ cosKill: true }, '*'); } catch (e) {}
+    document.documentElement.style.cssText = 'display:none!important';
+  }, 500);
 })();
