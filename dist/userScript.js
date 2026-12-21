@@ -1,7 +1,7 @@
 /* CinemaOS TV — TizenBrew userscript
  * Self-update: on every start the script checks GitHub for a newer version.
  * If one exists it is saved on the TV and the page reloads to use it. */
-var COS_VERSION = '1.4.0';
+var COS_VERSION = '1.4.1';
 (function () {
   'use strict';
   function newer(a, b) {

@@ -1,7 +1,7 @@
 {
   "name": "cinemaos-tv-mod",
   "appName": "CinemaOS",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "TV remote navigation, ad blocking and speed fixes for cinemaos.live on Samsung Tizen TVs (TizenBrew module).",
   "packageType": "mods",
   "websiteURL": "https://cinemaos.live/",
@@ -16,6 +16,5 @@
     "ColorF0Red",
     "ColorF1Green"
   ],
-  "license": "MIT",
-  "evaluateScriptOnDocumentStart": true
+  "license": "MIT"
 }
