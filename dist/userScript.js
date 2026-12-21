@@ -1,7 +1,7 @@
 /* CinemaOS TV — TizenBrew userscript
  * Self-update: on every start the script checks GitHub for a newer version.
  * If one exists it is saved on the TV and the page reloads to use it. */
-var COS_VERSION = '1.6.0';
+var COS_VERSION = '1.7.0';
 // main = cinemaos page, frame = any iframe inside it, none = TizenBrew menu etc.
 var COS_ROLE = (function () {
   var top = true;
@@ -45,6 +45,17 @@ var COS_ROLE = (function () {
   // Green key toggles the ad blocker (for testing if it breaks the site).
   var AD_OFF = false;
   try { AD_OFF = localStorage.getItem('cosAdOff') === '1'; } catch (e) {}
+
+  // TV: the player starts with a 4K MP4 (3840x2160, 25 Mbps), which crashes the TV
+  // browser. Default to 1080p unless a quality was already chosen in the player.
+  try {
+    var PK = 'cinemaos-player-prefs';
+    var pr = JSON.parse(localStorage.getItem(PK) || '{}') || {};
+    if (pr.quality === undefined || pr.quality === null) {
+      pr.quality = '1'; // 0 = 4K, 1 = 1080p, 2 = 720p ...
+      localStorage.setItem(PK, JSON.stringify(pr));
+    }
+  } catch (e) {}
   var AD_RE = new RegExp([
     'doubleclick', 'googlesyndication', 'googletagservices', 'googletagmanager',
     'google-analytics', 'adservice\\.google', 'pagead', 'adnxs', 'adsrvr',
@@ -67,6 +78,26 @@ var COS_ROLE = (function () {
     if (url.indexOf('cinemaos') !== -1 && !/\/(ads?|pop)/i.test(url)) return false;
     return AD_RE.test(url);
   }
+  function hostOf(url) {
+    var m = /^(?:https?:)?\/\/([^\/?#:]+)/i.exec(String(url));
+    return m ? m[1].toLowerCase() : '';
+  }
+  // Cheap domain endings that rotating ad networks use (afgodscarpe, flagcreole.rest, *.cfd ...).
+  var SPAM_HOST = /\.(cfd|cyou|rest|sbs|click|icu|buzz|lol|quest|bond|autos|boats|homes|yachts|beauty|hair|makeup|skin|monster|cam|pics|mom|motorcycles)$/i;
+  function isSpam(url) { return !!url && SPAM_HOST.test(hostOf(url)); }
+  // Hosts a page script may come from; any other external <script> is checked harder.
+  var SCRIPT_OK = /(^|\.)(cinemaos\.live|cloudflare\.com|cloudflareinsights\.com|jsdelivr\.net|unpkg\.com|googleapis\.com|gstatic\.com|jquery\.com|jwpcdn\.com|jwplayer\.com|plyr\.io|zencdn\.net|hlsjs\.video-dev\.org|youtube\.com|ytimg\.com|vimeo\.com|vimeocdn\.com)$/i;
+  function adScript(n) {
+    var src = n.getAttribute('src') || n.src || '';
+    if (!src || /^(data|blob):/i.test(src)) return false;
+    var h = hostOf(src);
+    if (!h) return false; // same-site relative path
+    if (SCRIPT_OK.test(h)) return false;
+    // Unknown host: block when it looks like an ad loader.
+    return n.getAttribute('data-cfasync') === 'false' ||
+      /^\/[A-Za-z0-9_-]{8,}\/\d{3,}/.test(src.replace(/^(?:https?:)?\/\/[^\/]+/i, '')) ||
+      SPAM_HOST.test(h) || COS_ROLE === 'main';
+  }
 
   if (!AD_OFF) {
   // Drop ad <script>/<iframe>/<img> before they are added to the page.
@@ -74,6 +105,7 @@ var COS_ROLE = (function () {
     if (!n || n.nodeType !== 1) return false;
     var t = n.tagName;
     if (t !== 'SCRIPT' && t !== 'IFRAME' && t !== 'IMG' && t !== 'LINK') return false;
+    if (t === 'SCRIPT' && adScript(n)) { try { console.log('[cosTV] blocked script', n.src); } catch (e) {} return true; }
     return isAd(n.src || n.href || n.getAttribute('src') || n.getAttribute('href'));
   }
   // Replace a built-in function but keep it looking native
