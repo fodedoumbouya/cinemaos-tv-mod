@@ -1,7 +1,7 @@
 /* CinemaOS TV — TizenBrew userscript
  * Self-update: on every start the script checks GitHub for a newer version.
  * If one exists it is saved on the TV and the page reloads to use it. */
-var COS_VERSION = '1.5.0';
+var COS_VERSION = '1.5.1';
 // main = cinemaos page, frame = any iframe inside it, none = TizenBrew menu etc.
 var COS_ROLE = (function () {
   var top = true;
@@ -143,7 +143,10 @@ var COS_ROLE = (function () {
     var s = document.createElement('style');
     s.id = 'cos-style';
     s.textContent = AD_OFF ? AD_CSS.slice(AD_CSS.indexOf('*,*::before')) : AD_CSS;
-    (document.head || document.documentElement).appendChild(s);
+    var root = document.head || document.documentElement;
+    if (!root) { setTimeout(addCSS, 10); return; } // script can start before <html> exists
+    if (document.getElementById('cos-style')) return;
+    root.appendChild(s);
   }
   addCSS();
 
