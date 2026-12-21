@@ -22,3 +22,4 @@ In TizenBrew: **Add module** → `gh/fodedoumbouya/cinemaos-tv-mod` → open **C
 | Return | Close / go back; press twice on home to exit |
 | Play, Pause, FF, RW | Control the video |
 | Red | Remove the overlay in the middle of the screen |
+| Green | Turn the ad blocker off / on (reloads the page) |

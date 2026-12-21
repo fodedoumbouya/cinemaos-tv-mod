@@ -10,6 +10,9 @@
   window.__cosTV = true;
 
   /* ======================= 1. AD BLOCKER ======================= */
+  // Green key toggles the ad blocker (for testing if it breaks the site).
+  var AD_OFF = false;
+  try { AD_OFF = localStorage.getItem('cosAdOff') === '1'; } catch (e) {}
   var AD_RE = new RegExp([
     'doubleclick', 'googlesyndication', 'googletagservices', 'googletagmanager',
     'google-analytics', 'adservice\\.google', 'pagead', 'adnxs', 'adsrvr',
@@ -33,6 +36,7 @@
     return AD_RE.test(url);
   }
 
+  if (!AD_OFF) {
   // Drop ad <script>/<iframe>/<img> before they are added to the page.
   function blockedNode(n) {
     if (!n || n.nodeType !== 1) return false;
@@ -87,6 +91,8 @@
     }
   }, true);
 
+  }
+
   // Hide ad boxes + remove slow GPU effects.
   var AD_CSS =
     'ins.adsbygoogle,[id^="div-gpt-ad"],[id*="google_ads"],[class*="adsbygoogle"],' +
@@ -104,7 +110,7 @@
   function addCSS() {
     var s = document.createElement('style');
     s.id = 'cos-style';
-    s.textContent = AD_CSS;
+    s.textContent = AD_OFF ? AD_CSS.slice(AD_CSS.indexOf('*,*::before')) : AD_CSS;
     (document.head || document.documentElement).appendChild(s);
   }
   addCSS();
@@ -149,7 +155,7 @@
   }
 
   function killOverlays() {
-    if (!document.body) return;
+    if (!document.body || AD_OFF) return;
     // 1) by text
     try {
       var res = document.evaluate(SCAM_XPATH, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
@@ -192,7 +198,7 @@
   /* ===================== 2. REMOTE NAVIGATION ===================== */
   var K = {
     LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 10009, ESC: 27,
-    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412, RED: 403
+    PLAYPAUSE: 10252, PLAY: 415, PAUSE: 19, STOP: 413, FF: 417, RW: 412, RED: 403, GREEN: 404
   };
   var SELECTOR = 'a[href],button,input:not([type=hidden]),select,textarea,video,' +
     '[role=button],[role=link],[role=tab],[role=menuitem],[role=option],' +
@@ -379,6 +385,10 @@
         stop(e); return;
       case K.BACK: back(); stop(e); return;
       case K.RED: killAtCenter(); stop(e); return;
+      case K.GREEN:
+        try { if (AD_OFF) localStorage.removeItem('cosAdOff'); else localStorage.setItem('cosAdOff', '1'); } catch (x) {}
+        toast(AD_OFF ? 'Ad blocker ON — reloading' : 'Ad blocker OFF — reloading');
+        setTimeout(function () { location.reload(); }, 700); stop(e); return;
       case K.PLAYPAUSE: if ((mv = video())) toggle(mv); stop(e); return;
       case K.PLAY: if ((mv = video())) mv.play(); stop(e); return;
       case K.PAUSE: case K.STOP: if ((mv = video())) mv.pause(); stop(e); return;
@@ -397,7 +407,7 @@
         var a = muts[i].addedNodes;
         for (var j = 0; j < a.length; j++) {
           var n = a[j];
-          if (n.nodeType === 1 && (n.tagName === 'IFRAME' || n.tagName === 'SCRIPT') && isAd(n.src)) n.remove();
+          if (!AD_OFF && n.nodeType === 1 && (n.tagName === 'IFRAME' || n.tagName === 'SCRIPT') && isAd(n.src)) n.remove();
         }
       }
       if (timer) return;
@@ -410,7 +420,7 @@
     }).observe(document.body, { childList: true, subtree: true });
     killOverlays();
     setInterval(killOverlays, 2000); // catches ads that only change styles/attributes
-    setTimeout(function () { setFocus(firstItem()); toast('Remote navigation on'); }, 600);
+    setTimeout(function () { setFocus(firstItem()); toast(AD_OFF ? 'Navigation on — ad blocker OFF (Green = on)' : 'Remote navigation on'); }, 600);
   }
   if (document.body && document.readyState !== 'loading') start();
   else document.addEventListener('DOMContentLoaded', start);
