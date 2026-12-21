@@ -1,7 +1,7 @@
 /* CinemaOS TV — TizenBrew userscript
  * Self-update: on every start the script checks GitHub for a newer version.
  * If one exists it is saved on the TV and the page reloads to use it. */
-var COS_VERSION = '1.7.0';
+var COS_VERSION = '1.8.0';
 // main = cinemaos page, frame = any iframe inside it, none = TizenBrew menu etc.
 var COS_ROLE = (function () {
   var top = true;
@@ -45,6 +45,63 @@ var COS_ROLE = (function () {
   // Green key toggles the ad blocker (for testing if it breaks the site).
   var AD_OFF = false;
   try { AD_OFF = localStorage.getItem('cosAdOff') === '1'; } catch (e) {}
+
+  /* ---------- crash log (kept in localStorage, survives a crash) ---------- */
+  var LOGK = 'cosLog', PREVK = 'cosLogPrev';
+  var session = Date.now();
+  try { // keep the last session's log for the Yellow panel
+    var old = localStorage.getItem(LOGK);
+    if (old) localStorage.setItem(PREVK, old);
+    localStorage.setItem(LOGK, '[]');
+  } catch (e) {}
+  function L(msg) {
+    try {
+      var a = JSON.parse(localStorage.getItem(LOGK) || '[]');
+      var sec = ((Date.now() - session) / 1000).toFixed(1);
+      a.push(sec + 's ' + String(msg).slice(0, 160));
+      if (a.length > 70) a = a.slice(-70);
+      localStorage.setItem(LOGK, JSON.stringify(a));
+    } catch (e) {}
+  }
+  window.__cosLog = L;
+  L('start v' + COS_VERSION + ' ' + location.pathname);
+  window.addEventListener('error', function (e) {
+    if (e.target && e.target !== window) {
+      var t = e.target;
+      if (t.tagName === 'VIDEO' || t.tagName === 'SOURCE') L('VIDEO-ERR ' + ((t.error && t.error.code) || '') + ' ' + (t.currentSrc || t.src || '').slice(0, 80));
+      return;
+    }
+    L('ERR ' + (e.message || '') + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno);
+  }, true);
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e.reason; L('REJECT ' + ((r && (r.message || r.name)) || r));
+  });
+  window.addEventListener('pagehide', function () { L('pagehide ' + location.pathname); });
+  document.addEventListener('visibilitychange', function () { L('visibility ' + document.visibilityState); });
+  ['pushState', 'replaceState'].forEach(function (fn) {
+    var o = history[fn];
+    history[fn] = function (st, ti, url) { if (url) L(fn + ' ' + String(url).slice(0, 80)); return o.apply(this, arguments); };
+  });
+  // window.close() quits the whole TV app: block it and log who asked.
+  try {
+    var oClose = window.close;
+    window.close = function () { L('BLOCKED window.close ' + (new Error().stack || '').split('\n').slice(1, 3).join(' ').slice(0, 120)); };
+  } catch (e) {}
+  // memory + video every 3 s (last value only)
+  setInterval(function () {
+    var m = performance.memory, v = document.querySelector('video'), s = 'tick';
+    if (m) s += ' heap ' + Math.round(m.usedJSHeapSize / 1048576) + '/' + Math.round(m.jsHeapSizeLimit / 1048576) + 'MB';
+    s += ' nodes ' + document.getElementsByTagName('*').length + ' iframes ' + document.getElementsByTagName('iframe').length;
+    if (v) s += ' video ' + v.videoWidth + 'x' + v.videoHeight + ' rs' + v.readyState + ' t' + Math.round(v.currentTime);
+    try {
+      var a = JSON.parse(localStorage.getItem(LOGK) || '[]');
+      if (a.length && a[a.length - 1].indexOf('s tick') > -1) a.pop();
+      localStorage.setItem(LOGK, JSON.stringify(a));
+    } catch (e) {}
+    L(s);
+  }, 3000);
+  document.addEventListener('loadstart', function (e) { if (e.target.tagName === 'VIDEO') L('video loadstart ' + (e.target.currentSrc || '').slice(0, 90)); }, true);
+  document.addEventListener('playing', function (e) { if (e.target.tagName === 'VIDEO') L('video playing ' + e.target.videoWidth + 'x' + e.target.videoHeight); }, true);
 
   // TV: the player starts with a 4K MP4 (3840x2160, 25 Mbps), which crashes the TV
   // browser. Default to 1080p unless a quality was already chosen in the player.
@@ -338,7 +395,13 @@ var COS_ROLE = (function () {
   function inspect() {
     var box = document.getElementById('cos-inspect');
     if (box) { box.remove(); return; }
-    var lines = ['v' + COS_VERSION + '  ' + location.href.slice(0, 80), '--- at centre:'];
+    var lines = ['v' + COS_VERSION + '  ' + location.href.slice(0, 80)];
+    try {
+      var prev = JSON.parse(localStorage.getItem('cosLogPrev') || '[]');
+      lines.push('--- LAST SESSION LOG (before this start):');
+      prev.slice(-22).forEach(function (l) { lines.push(l); });
+    } catch (e) {}
+    lines.push('--- at centre:');
     var stack = document.elementsFromPoint(innerWidth / 2, innerHeight / 2).slice(0, 6);
     stack.forEach(function (el) {
       lines.push(describe(el));
