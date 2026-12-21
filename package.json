@@ -1,0 +1,18 @@
+{
+  "name": "cinemaos-tv-mod",
+  "appName": "CinemaOS",
+  "version": "1.0.0",
+  "description": "TV remote navigation for cinemaos.live on Samsung Tizen TVs (TizenBrew module).",
+  "packageType": "mods",
+  "websiteURL": "https://cinemaos.live/",
+  "main": "dist/userScript.js",
+  "keys": [
+    "MediaPlayPause",
+    "MediaPlay",
+    "MediaPause",
+    "MediaStop",
+    "MediaFastForward",
+    "MediaRewind"
+  ],
+  "license": "MIT"
+}
